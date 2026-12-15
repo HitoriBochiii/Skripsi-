@@ -22,6 +22,23 @@ def comparison(ep, pred, track, scheme, point):
                        suffixes=("_base", "_new")).sort_values(["code", "order_rank"])
 
 
+SUMMARY_METRICS = ("auc", "balanced_accuracy", "within_person_auc")
+
+
+def scheme_deltas(summary, track):
+    """Selisih adaptasi − umum per titik. Baseline tiap titik dipakai bersama oleh skema pada titik itu
+    dan dihitung pada episode uji yang sama, jadi selisihnya berpasangan."""
+    rows = summary[summary.track.eq(track)]
+    is_base = rows.model.str.endswith(" baseline")
+    base = rows[is_base].drop_duplicates("point")[["point", "episodes", *SUMMARY_METRICS]]
+    new = rows[~is_base][["scheme", "point", "episodes", *SUMMARY_METRICS]]
+    out = new.merge(base, on=["point", "episodes"], suffixes=("_new", "_base"), validate="m:1")
+    for m in SUMMARY_METRICS:
+        out["delta_" + m] = out[m + "_new"] - out[m + "_base"]
+    out["scheme"] = out.scheme.str.replace(r"[()]", "", regex=True)
+    return out
+
+
 def load_tables(folder):
     return tuple(pd.read_csv(folder / name)
                  for name in ("episodes.csv", "predictions.csv", "windows_base.csv", "summary.csv"))

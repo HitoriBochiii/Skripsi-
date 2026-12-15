@@ -3,6 +3,8 @@ import json
 import re
 import unittest
 
+import pandas as pd
+
 from streamlit.testing.v1 import AppTest
 
 from prepare_data import APP, DATA, ROOT, read
@@ -75,7 +77,7 @@ class ReplayUiTest(unittest.TestCase):
             rows = self.summary[self.summary.track == track]
             for scheme in ["a", "b", "c", "a+b", "a+c"]:
                 self.choose("Skema ringkasan", scheme)
-                html = self.tables()[1]
+                html, = [t for t in self.tables() if "CI 95% BalAcc" in t]
                 new = rows[(rows.scheme.str.replace(r"[()]", "", regex=True) == scheme)
                            & ~rows.model.str.endswith(" baseline")]
                 base = rows[rows.point.isin(new.point) & rows.model.str.endswith(" baseline")]
@@ -86,6 +88,32 @@ class ReplayUiTest(unittest.TestCase):
                                     f"{number(r.balacc_ci_lo)} – {number(r.balacc_ci_hi)}", number(r.within_person_auc)]
                         cells = "".join(f"<td>{v}</td>" for v in expected)
                         self.assertIn(cells, re.sub(r">\s+<", "><", html))
+
+    def test_scheme_overview(self):
+        """Selisih berpasangan adaptasi − umum di titik yang sama, dihitung ulang langsung dari summary."""
+        def signed(x):
+            return f"{x:+.3f}".replace(".", ",").replace("-", "−")
+
+        labels = {"a": "(a) Normalisasi personal", "b": "(b) Kalibrasi intersep", "c": "(c) Fine-tuning",
+                  "a+b": "(a)+(b) Normalisasi dan kalibrasi", "a+c": "(a)+(c) Normalisasi dan fine-tuning"}
+        for track in ["A_ens", "B3"]:
+            self.choose("Track model", track)
+            rows = self.summary[self.summary.track == track]
+            base = rows[rows.model.str.endswith(" baseline")].set_index("point")
+            new = rows[~rows.model.str.endswith(" baseline")]
+            self.assertEqual(len(new), 34)
+            for metric in ["auc", "balanced_accuracy", "within_person_auc"]:
+                self.choose("Metrik perbandingan", metric)
+                html, = [t for t in self.tables() if "Median selisih" in t]
+                html = re.sub(r">\s+<", "><", html)
+                for scheme, label in labels.items():
+                    g = new[new.scheme.str.replace(r"[()]", "", regex=True) == scheme]
+                    delta = g[metric].values - base.loc[g.point, metric].values
+                    self.assertTrue((g.episodes.values == base.loc[g.point, "episodes"].values).all())
+                    better = int((delta > 5e-4).sum())
+                    cells = (f"<td>{label}</td><td>{len(g)}</td><td>{better} dari {len(g)}</td>"
+                             f"<td>{signed(float(pd.Series(delta).median()))}</td>")
+                    self.assertIn(cells, html)
 
     def test_rendered_privacy(self):
         if "participant_id" not in self.people:
